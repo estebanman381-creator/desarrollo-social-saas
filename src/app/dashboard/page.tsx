@@ -14,6 +14,13 @@ interface Entrega {
   operador?: string
 }
 
+interface Persona {
+  dni?: string
+  nombre?: string
+  apellido?: string
+  nombre_completo?: string
+}
+
 const MESES = [
   { value: '1', label: 'Enero' },
   { value: '2', label: 'Febrero' },
@@ -60,12 +67,18 @@ function extraerMesYAnio(fechaStr?: string): { mes: number; anio: number } | nul
   return null
 }
 
+function formatearSoloDia(fechaStr?: string): string {
+  if (!fechaStr) return '-'
+  return fechaStr.split(',')[0].trim()
+}
+
 export default function DashboardPage() {
   const [passInput, setPassInput] = useState('')
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [errorPass, setErrorPass] = useState(false)
 
   const [entregas, setEntregas] = useState<Entrega[]>([])
+  const [mapaPersonas, setMapaPersonas] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
 
   const [anioSeleccionado, setAnioSeleccionado] = useState<string>('TODOS')
@@ -84,13 +97,31 @@ export default function DashboardPage() {
 
   async function fetchMetrics() {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('entregas')
-      .select('*')
 
-    if (!error && data) {
-      setEntregas(data as Entrega[])
+    const [resEntregas, resPersonas] = await Promise.all([
+      supabase.from('entregas').select('*').order('id', { ascending: false }),
+      supabase.from('personas').select('*'),
+    ])
+
+    if (!resEntregas.error && resEntregas.data) {
+      setEntregas(resEntregas.data as Entrega[])
     }
+
+    if (!resPersonas.error && resPersonas.data) {
+      const mapa: Record<string, string> = {}
+      ;(resPersonas.data as Persona[]).forEach((p) => {
+        if (!p.dni) return
+        const nombreArmado =
+          p.nombre_completo ||
+          [p.apellido, p.nombre].filter(Boolean).join(', ') ||
+          ''
+        if (nombreArmado) {
+          mapa[String(p.dni).trim()] = nombreArmado
+        }
+      })
+      setMapaPersonas(mapa)
+    }
+
     setLoading(false)
   }
 
@@ -273,27 +304,84 @@ export default function DashboardPage() {
 
                     <hr className="border-slate-800" />
 
-                    <div>
-                      <h3 className="text-lg font-semibold text-white mb-3">
-                        Desglose por Tipo de Ayuda
-                      </h3>
-                      <div className="border border-slate-800 rounded-lg overflow-hidden max-w-xl">
-                        <table className="w-full text-left text-sm text-slate-300">
-                          <thead className="bg-slate-800 text-slate-200 font-semibold border-b border-slate-700">
-                            <tr>
-                              <th className="p-3">Tipo de Ayuda</th>
-                              <th className="p-3 text-right">Total Entregado</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800">
-                            {desgloseOrdenado.map(([tipo, cantidad]) => (
-                              <tr key={tipo} className="hover:bg-slate-800/50">
-                                <td className="p-3 font-medium text-slate-200">{tipo}</td>
-                                <td className="p-3 text-right font-mono font-bold text-blue-400">{cantidad}</td>
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                      <div className="lg:col-span-5">
+                        <h3 className="text-lg font-semibold text-white mb-3">
+                          Desglose por Tipo de Ayuda
+                        </h3>
+                        <div className="border border-slate-800 rounded-lg overflow-hidden">
+                          <table className="w-full text-left text-sm text-slate-300">
+                            <thead className="bg-slate-800 text-slate-200 font-semibold border-b border-slate-700">
+                              <tr>
+                                <th className="p-3">Tipo de Ayuda</th>
+                                <th className="p-3 text-right">Total</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800">
+                              {desgloseOrdenado.map(([tipo, cantidad]) => (
+                                <tr key={tipo} className="hover:bg-slate-800/50">
+                                  <td className="p-3 font-medium text-slate-200">{tipo}</td>
+                                  <td className="p-3 text-right font-mono font-bold text-blue-400">{cantidad}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-7">
+                        <div className="flex items-center justify-between mb-3">
+                          <h3 className="text-lg font-semibold text-white">
+                            Entregas del Período ({entregasFiltradas.length})
+                          </h3>
+                          <span className="text-xs text-slate-400">
+                            Detalle en Historial (DNI)
+                          </span>
+                        </div>
+                        <div className="border border-slate-800 rounded-lg overflow-hidden max-h-96 overflow-y-auto">
+                          <table className="w-full text-left text-sm text-slate-300">
+                            <thead className="bg-slate-800 text-slate-200 font-semibold border-b border-slate-700 sticky top-0">
+                              <tr>
+                                <th className="p-3">Día</th>
+                                <th className="p-3">Beneficiario</th>
+                                <th className="p-3">Tipo de Ayuda</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800">
+                              {entregasFiltradas.map((entrega, idx) => {
+                                const dniLimpio = String(entrega.dni_persona || '').trim()
+                                const nombreBeneficiario = mapaPersonas[dniLimpio]
+
+                                return (
+                                  <tr key={entrega.id ?? idx} className="hover:bg-slate-800/50">
+                                    <td className="p-3 font-mono text-xs text-slate-300 whitespace-nowrap">
+                                      {formatearSoloDia(entrega.fecha)}
+                                    </td>
+                                    <td className="p-3">
+                                      {nombreBeneficiario ? (
+                                        <>
+                                          <div className="font-medium text-slate-200">
+                                            {nombreBeneficiario}
+                                          </div>
+                                          <div className="text-xs text-slate-400 font-mono">
+                                            DNI: {dniLimpio}
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <div className="font-mono text-slate-200">
+                                          DNI: {dniLimpio || '-'}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-slate-200">
+                                      {entrega.tipo_ayuda || '-'}
+                                    </td>
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     </div>
                   </>
