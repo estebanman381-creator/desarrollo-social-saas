@@ -4,23 +4,24 @@ import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
-
-const CLAVE_DIRECTIVOS = "dsloreto26"
+import { validarClaveAcceso, PerfilAcceso, AREAS_MUNICIPALES } from '@/lib/areas'
 
 export default function HistorialPage() {
   const [passInput, setPassInput] = useState('')
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [perfil, setPerfil] = useState<PerfilAcceso | null>(null)
   const [errorPass, setErrorPass] = useState(false)
 
   const [busqueda, setBusqueda] = useState('')
+  const [filtroAreaIntendente, setFiltroAreaIntendente] = useState<string>('TODAS')
   const [resultados, setResultados] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
 
   function handleLogin(e: React.FormEvent) {
     e.preventDefault()
-    if (passInput === CLAVE_DIRECTIVOS) {
-      setIsAuthenticated(true)
+    const acceso = validarClaveAcceso(passInput)
+    if (acceso) {
+      setPerfil(acceso)
       setErrorPass(false)
     } else {
       setErrorPass(true)
@@ -29,7 +30,7 @@ export default function HistorialPage() {
 
   async function handleSearch(e?: React.FormEvent) {
     if (e) e.preventDefault()
-    if (!busqueda.trim()) return
+    if (!busqueda.trim() || !perfil) return
 
     setLoading(true)
     setSearched(true)
@@ -38,7 +39,6 @@ export default function HistorialPage() {
     try {
       const termino = `%${busqueda.trim()}%`
 
-      // Buscar personas que coincidan con DNI, Nombre o Apellido
       const { data: dataPersonas, error: errPersona } = await supabase
         .from('personas')
         .select('*')
@@ -47,14 +47,22 @@ export default function HistorialPage() {
       if (errPersona) throw errPersona
 
       if (dataPersonas && dataPersonas.length > 0) {
-        // Cargar las entregas asociadas a cada persona encontrada
         const personasConEntregas = await Promise.all(
           dataPersonas.map(async (persona) => {
-            const { data: dataEntregas, error: errEntregas } = await supabase
+            let query = supabase
               .from('entregas')
-              .select('fecha, tipo_ayuda, descripcion, operador')
+              .select('fecha, tipo_ayuda, descripcion, operador, area')
               .eq('dni_persona', persona.dni)
               .order('id', { ascending: false })
+
+            // Si no es Intendente, restringir estrictamente a su área
+            if (perfil.rol === 'AREA' && perfil.area) {
+              query = query.eq('area', perfil.area)
+            } else if (perfil.rol === 'INTENDENTE' && filtroAreaIntendente !== 'TODAS') {
+              query = query.eq('area', filtroAreaIntendente)
+            }
+
+            const { data: dataEntregas, error: errEntregas } = await query
 
             if (errEntregas) throw errEntregas
 
@@ -74,7 +82,6 @@ export default function HistorialPage() {
     }
   }
 
-  // Función para exportar los datos visibles a un archivo Excel (.xlsx)
   const exportarExcel = () => {
     const filasExcel: any[] = []
 
@@ -86,75 +93,70 @@ export default function HistorialPage() {
             'Apellido': persona.apellido,
             'Nombre': persona.nombre,
             'Domicilio': persona.direccion || 'S/D',
+            'Área': entrega.area || 'Secretaría de Gobierno',
             'Fecha y Hora': entrega.fecha || 'S/F',
             'Tipo de Ayuda': entrega.tipo_ayuda,
             'Descripción': entrega.descripcion || 'Sin detalle',
             'Operador': entrega.operador || 'Sistema'
           })
         })
-      } else {
-        filasExcel.push({
-          'DNI': persona.dni,
-          'Apellido': persona.apellido,
-          'Nombre': persona.nombre,
-          'Domicilio': persona.direccion || 'S/D',
-          'Fecha y Hora': 'Sin entregas',
-          'Tipo de Ayuda': '-',
-          'Descripción': '-',
-          'Operador': '-'
-        })
       }
     })
+
+    if (filasExcel.length === 0) {
+      alert('No hay entregas visibles para exportar en esta área.')
+      return
+    }
 
     const hoja = XLSX.utils.json_to_sheet(filasExcel)
     const libro = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(libro, hoja, 'Historial_Entregas')
-    XLSX.writeFile(libro, `Historial_Desarrollo_Social_${new Date().toISOString().slice(0, 10)}.xlsx`)
+    XLSX.writeFile(libro, `Historial_Loreto_${new Date().toISOString().slice(0, 10)}.xlsx`)
   }
 
-  // Función para regenerar el comprobante PDF de una entrega pasada
   const descargarPDF = (entrega: any, persona: any) => {
     const doc = new jsPDF()
 
     doc.setFontSize(16)
     doc.text("MUNICIPALIDAD DE LORETO", 105, 20, { align: "center" })
     doc.setFontSize(12)
-    doc.text("Secretaría de Desarrollo Social", 105, 28, { align: "center" })
+    doc.text(entrega.area || "Municipalidad de Loreto", 105, 28, { align: "center" })
     doc.text("COMPROBANTE DE ENTREGA", 105, 36, { align: "center" })
     doc.line(20, 42, 190, 42)
 
     doc.setFontSize(10)
     doc.text(`Fecha / Hora: ${entrega.fecha || 'S/F'}`, 20, 52)
-    doc.text(`Beneficiario: ${persona.apellido}, ${persona.nombre}`, 20, 60)
-    doc.text(`DNI: ${persona.dni}`, 20, 68)
-    doc.text(`Domicilio: ${persona.direccion || 'S/D'}`, 20, 76)
+    doc.text(`Área Emisora: ${entrega.area || 'Secretaría de Gobierno'}`, 20, 60)
+    doc.text(`Beneficiario: ${persona.apellido}, ${persona.nombre}`, 20, 68)
+    doc.text(`DNI: ${persona.dni}`, 20, 76)
+    doc.text(`Domicilio: ${persona.direccion || 'S/D'}`, 20, 84)
 
-    doc.line(20, 82, 190, 82)
-    doc.text(`Tipo de Ayuda: ${entrega.tipo_ayuda}`, 20, 92)
-    doc.text(`Descripción / Detalle: ${entrega.descripcion || 'Sin detalle'}`, 20, 100)
-    doc.text(`Operador Registrante: ${entrega.operador || 'Sistema'}`, 20, 108)
+    doc.line(20, 90, 190, 90)
+    doc.text(`Tipo de Ayuda: ${entrega.tipo_ayuda}`, 20, 100)
+    doc.text(`Descripción / Detalle: ${entrega.descripcion || 'Sin detalle'}`, 20, 108)
+    doc.text(`Operador Registrante: ${entrega.operador || 'Sistema'}`, 20, 116)
 
-    doc.line(20, 140, 80, 140)
-    doc.text("Firma del Beneficiario", 30, 146)
+    doc.line(20, 148, 80, 148)
+    doc.text("Firma del Beneficiario", 30, 154)
 
-    doc.line(130, 140, 190, 140)
-    doc.text("Firma Responsable", 145, 146)
+    doc.line(130, 148, 190, 148)
+    doc.text("Firma Responsable", 145, 154)
 
     doc.save(`Recibo_${persona.dni}_${entrega.tipo_ayuda.replace(/\s+/g, '_')}.pdf`)
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-6">
       <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-        <span>🔍</span> Consulta de Historial (Exclusivo Directivos)
+        <span>🔍</span> Consulta de Historial por Área
       </h1>
 
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl space-y-6">
-        {!isAuthenticated ? (
+        {!perfil ? (
           <form onSubmit={handleLogin} className="space-y-4 max-w-md">
             <div>
               <label className="block text-sm font-medium text-slate-300 mb-1">
-                Ingrese la contraseña de Directivo:
+                Ingrese su clave de Área o Intendencia:
               </label>
               <input
                 type="password"
@@ -174,8 +176,10 @@ export default function HistorialPage() {
           </form>
         ) : (
           <div className="space-y-6">
-            <div className="flex justify-between items-center bg-emerald-950/50 border border-emerald-800/80 text-emerald-300 px-4 py-2.5 rounded-lg text-sm">
-              <span>Acceso concedido para consultas directivas</span>
+            <div className="flex flex-wrap justify-between items-center gap-2 bg-emerald-950/50 border border-emerald-800/80 text-emerald-300 px-4 py-2.5 rounded-lg text-sm">
+              <span>
+                Acceso concedido: <strong>{perfil.etiqueta}</strong>
+              </span>
               {resultados.length > 0 && (
                 <button
                   onClick={exportarExcel}
@@ -186,7 +190,7 @@ export default function HistorialPage() {
               )}
             </div>
 
-            <form onSubmit={handleSearch} className="flex gap-3">
+            <form onSubmit={handleSearch} className="flex flex-col md:flex-row gap-3">
               <input
                 type="text"
                 value={busqueda}
@@ -194,6 +198,22 @@ export default function HistorialPage() {
                 placeholder="Buscar por DNI, Nombre o Apellido..."
                 className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500 text-sm"
               />
+
+              {perfil.rol === 'INTENDENTE' && (
+                <select
+                  value={filtroAreaIntendente}
+                  onChange={(e) => setFiltroAreaIntendente(e.target.value)}
+                  className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-white text-sm focus:outline-none focus:border-blue-500"
+                >
+                  <option value="TODAS">Todas las áreas</option>
+                  {AREAS_MUNICIPALES.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="submit"
                 disabled={loading}
@@ -222,9 +242,10 @@ export default function HistorialPage() {
                             <thead className="bg-slate-800 text-slate-200 font-semibold border-b border-slate-700">
                               <tr>
                                 <th className="p-3">Fecha y Hora</th>
+                                <th className="p-3">Área</th>
                                 <th className="p-3">Tipo de Ayuda</th>
                                 <th className="p-3">Descripción</th>
-                                <th className="p-3">Operador Carga</th>
+                                <th className="p-3">Operador</th>
                                 <th className="p-3 text-center">Acciones</th>
                               </tr>
                             </thead>
@@ -232,6 +253,9 @@ export default function HistorialPage() {
                               {persona.entregas.map((item: any, idx: number) => (
                                 <tr key={idx} className="hover:bg-slate-800/50">
                                   <td className="p-3 whitespace-nowrap">{item.fecha || 'S/F'}</td>
+                                  <td className="p-3 text-xs text-blue-300 font-medium">
+                                    {item.area || 'Secretaría de Gobierno'}
+                                  </td>
                                   <td className="p-3 font-medium text-slate-100">{item.tipo_ayuda}</td>
                                   <td className="p-3">{item.descripcion || 'Sin detalle'}</td>
                                   <td className="p-3 text-slate-400">{item.operador}</td>
@@ -251,7 +275,7 @@ export default function HistorialPage() {
                         </div>
                       ) : (
                         <div className="p-4 bg-amber-950/40 border border-amber-800/60 text-amber-300 rounded-lg text-sm">
-                          El beneficiario existe pero no tiene entregas registradas.
+                          Este beneficiario no registra entregas dentro de {perfil.rol === 'AREA' ? perfil.area : 'el filtro seleccionado'}.
                         </div>
                       )}
                     </div>

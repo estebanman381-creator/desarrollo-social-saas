@@ -2,8 +2,7 @@
 
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
-
-const CLAVE_DIRECTIVOS = "dsloreto26"
+import { validarClaveAcceso, PerfilAcceso, AREAS_MUNICIPALES } from '@/lib/areas'
 
 interface Entrega {
   id?: string | number
@@ -12,6 +11,7 @@ interface Entrega {
   fecha?: string
   descripcion?: string
   operador?: string
+  area?: string
 }
 
 interface Persona {
@@ -74,7 +74,7 @@ function formatearSoloDia(fechaStr?: string): string {
 
 export default function DashboardPage() {
   const [passInput, setPassInput] = useState('')
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [perfil, setPerfil] = useState<PerfilAcceso | null>(null)
   const [errorPass, setErrorPass] = useState(false)
 
   const [entregas, setEntregas] = useState<Entrega[]>([])
@@ -83,23 +83,36 @@ export default function DashboardPage() {
 
   const [anioSeleccionado, setAnioSeleccionado] = useState<string>('TODOS')
   const [mesSeleccionado, setMesSeleccionado] = useState<string>('TODOS')
+  const [areaIntendenteSeleccionada, setAreaIntendenteSeleccionada] = useState<string>('TODAS')
 
   function handleLogin(e: React.FormEvent) {
     e.preventDefault()
-    if (passInput === CLAVE_DIRECTIVOS) {
-      setIsAuthenticated(true)
+    const acceso = validarClaveAcceso(passInput)
+    if (acceso) {
+      setPerfil(acceso)
       setErrorPass(false)
-      fetchMetrics()
+      fetchMetrics(acceso)
     } else {
       setErrorPass(true)
     }
   }
 
-  async function fetchMetrics() {
+  async function fetchMetrics(perfilActivo: PerfilAcceso | null = perfil) {
+    if (!perfilActivo) return
     setLoading(true)
 
+    let queryEntregas = supabase
+      .from('entregas')
+      .select('*')
+      .order('id', { ascending: false })
+
+    // Si es un área específica, filtramos directo desde la base de datos
+    if (perfilActivo.rol === 'AREA' && perfilActivo.area) {
+      queryEntregas = queryEntregas.eq('area', perfilActivo.area)
+    }
+
     const [resEntregas, resPersonas] = await Promise.all([
-      supabase.from('entregas').select('*').order('id', { ascending: false }),
+      queryEntregas,
       supabase.from('personas').select('*'),
     ])
 
@@ -135,6 +148,15 @@ export default function DashboardPage() {
   const aniosDisponibles = Array.from(aniosSet).sort((a, b) => b - a)
 
   const entregasFiltradas = entregas.filter((entrega) => {
+    // Filtro adicional por área solo disponible para el Intendente
+    if (
+      perfil?.rol === 'INTENDENTE' &&
+      areaIntendenteSeleccionada !== 'TODAS' &&
+      (entrega.area || 'Secretaría de Gobierno') !== areaIntendenteSeleccionada
+    ) {
+      return false
+    }
+
     if (anioSeleccionado === 'TODOS' && mesSeleccionado === 'TODOS') {
       return true
     }
@@ -179,11 +201,11 @@ export default function DashboardPage() {
       </h1>
 
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl space-y-6">
-        {!isAuthenticated ? (
+        {!perfil ? (
           <form onSubmit={handleLogin} className="space-y-4 max-w-md">
             <div>
               <label className="block text-sm font-medium text-slate-300 mb-1">
-                Ingrese la contraseña de Directivo:
+                Ingrese su clave de Área o Intendencia:
               </label>
               <input
                 type="password"
@@ -203,11 +225,13 @@ export default function DashboardPage() {
           </form>
         ) : (
           <div className="space-y-6">
-            <div className="bg-emerald-950/50 border border-emerald-800/80 text-emerald-300 px-4 py-2.5 rounded-lg text-sm flex justify-between items-center">
-              <span>Acceso concedido a Métricas</span>
+            <div className="bg-emerald-950/50 border border-emerald-800/80 text-emerald-300 px-4 py-2.5 rounded-lg text-sm flex flex-wrap justify-between items-center gap-2">
+              <span>
+                Acceso concedido: <strong>{perfil.etiqueta}</strong>
+              </span>
               <button
                 type="button"
-                onClick={fetchMetrics}
+                onClick={() => fetchMetrics(perfil)}
                 className="text-xs bg-emerald-900/60 hover:bg-emerald-800/80 border border-emerald-700 px-3 py-1 rounded-md text-emerald-200 transition-all"
               >
                 🔄 Actualizar datos
@@ -218,12 +242,32 @@ export default function DashboardPage() {
               <div className="text-slate-400 text-center py-8">Cargando estadísticas...</div>
             ) : entregas.length === 0 ? (
               <div className="text-slate-400 text-center py-8">
-                Aún no hay registros de entregas para mostrar estadísticas.
+                Aún no hay registros de entregas para {perfil.etiqueta}.
               </div>
             ) : (
               <div className="space-y-6">
                 <div className="bg-slate-800/40 border border-slate-800 p-4 rounded-xl flex flex-col md:flex-row md:items-end justify-between gap-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 max-w-lg">
+                  <div className={`grid grid-cols-1 ${perfil.rol === 'INTENDENTE' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 flex-1`}>
+                    {perfil.rol === 'INTENDENTE' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-400 uppercase mb-1">
+                          Área Municipal
+                        </label>
+                        <select
+                          value={areaIntendenteSeleccionada}
+                          onChange={(e) => setAreaIntendenteSeleccionada(e.target.value)}
+                          className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                        >
+                          <option value="TODAS">Todas las áreas</option>
+                          {AREAS_MUNICIPALES.map((a) => (
+                            <option key={a} value={a}>
+                              {a}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <div>
                       <label className="block text-xs font-semibold text-slate-400 uppercase mb-1">
                         Año de Gestión
@@ -266,12 +310,13 @@ export default function DashboardPage() {
                       Viendo: <strong>{etiquetaPeriodo}</strong>
                     </span>
 
-                    {(anioSeleccionado !== 'TODOS' || mesSeleccionado !== 'TODOS') && (
+                    {(anioSeleccionado !== 'TODOS' || mesSeleccionado !== 'TODOS' || areaIntendenteSeleccionada !== 'TODAS') && (
                       <button
                         type="button"
                         onClick={() => {
                           setAnioSeleccionado('TODOS')
                           setMesSeleccionado('TODOS')
+                          setAreaIntendenteSeleccionada('TODAS')
                         }}
                         className="text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg transition-all"
                       >
@@ -283,7 +328,7 @@ export default function DashboardPage() {
 
                 {totalAyudas === 0 ? (
                   <div className="bg-slate-800/30 border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-sm">
-                    No se registraron entregas para el período seleccionado (<strong>{etiquetaPeriodo}</strong>).
+                    No se registraron entregas para el filtro seleccionado (<strong>{etiquetaPeriodo}</strong>).
                   </div>
                 ) : (
                   <>
@@ -365,6 +410,9 @@ export default function DashboardPage() {
                                           </div>
                                           <div className="text-xs text-slate-400 font-mono">
                                             DNI: {dniLimpio}
+                                            {perfil.rol === 'INTENDENTE' && (
+                                              <span className="text-blue-400"> · {entrega.area || 'Secretaría de Gobierno'}</span>
+                                            )}
                                           </div>
                                         </>
                                       ) : (

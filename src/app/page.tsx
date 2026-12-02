@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import jsPDF from 'jspdf'
 import { guardarEntregaOffline, sincronizarDatosPendientes } from '@/lib/offlineDb'
+import { AREAS_MUNICIPALES, AreaMunicipal } from '@/lib/areas'
 
 const CLAVE_TRABAJADORES = "dsdatos"
 
@@ -13,6 +14,7 @@ export default function CargarAyudaPage() {
   const [errorPass, setErrorPass] = useState(false)
 
   // Formulario
+  const [area, setArea] = useState<AreaMunicipal>('Secretaría de Acción Social')
   const [operador, setOperador] = useState('')
   const [dni, setDni] = useState('')
   const [nombre, setNombre] = useState('')
@@ -30,8 +32,7 @@ export default function CargarAyudaPage() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setIsOnline(navigator.onLine)
-      
-      // Función centralizadora para verificar red y gatillar sincronización
+
       const triggerAutoSync = () => {
         const onlineStatus = navigator.onLine
         setIsOnline(onlineStatus)
@@ -40,10 +41,8 @@ export default function CargarAyudaPage() {
         }
       }
 
-      // 1. Ejecución inicial al montar el componente
       triggerAutoSync()
 
-      // 2. Escuchas de eventos del navegador / iOS Safari
       const handleOnline = () => triggerAutoSync()
       const handleOffline = () => setIsOnline(false)
       const handleFocus = () => triggerAutoSync()
@@ -58,7 +57,6 @@ export default function CargarAyudaPage() {
       window.addEventListener('focus', handleFocus)
       document.addEventListener('visibilitychange', handleVisibilityChange)
 
-      // 3. Polling periódico en segundo plano (cada 15 segundos intenta sincronizar si hay red)
       const intervalId = setInterval(() => {
         if (navigator.onLine) {
           sincronizarDatosPendientes()
@@ -90,28 +88,28 @@ export default function CargarAyudaPage() {
 
     doc.setFontSize(16)
     doc.text("MUNICIPALIDAD DE LORETO", 105, 20, { align: "center" })
-    
+
     doc.setFontSize(12)
-    doc.text("Secretaría de Desarrollo Social", 105, 28, { align: "center" })
+    doc.text(datos.area || "Municipalidad de Loreto", 105, 28, { align: "center" })
     doc.text("COMPROBANTE DE ENTREGA DE ASISTENCIA", 105, 36, { align: "center" })
 
     doc.setFontSize(11)
     doc.text(`Fecha y Hora: ${datos.fecha}`, 20, 50)
-    doc.text(`Operador Responsable: ${datos.operador}`, 20, 58)
-    doc.text(`Beneficiario: ${datos.apellido}, ${datos.nombre}`, 20, 66)
-    doc.text(`DNI: ${datos.dni}`, 20, 74)
-    doc.text(`Domicilio: ${datos.direccion || 'S/D'}`, 20, 82)
+    doc.text(`Área Emisora: ${datos.area}`, 20, 58)
+    doc.text(`Operador Responsable: ${datos.operador}`, 20, 66)
+    doc.text(`Beneficiario: ${datos.apellido}, ${datos.nombre}`, 20, 74)
+    doc.text(`DNI: ${datos.dni}`, 20, 82)
+    doc.text(`Domicilio: ${datos.direccion || 'S/D'}`, 20, 90)
 
     doc.setFont("helvetica", "bold")
-    doc.text(`Tipo de Ayuda: ${datos.tipoAyuda}`, 20, 95)
-    
+    doc.text(`Tipo de Ayuda: ${datos.tipoAyuda}`, 20, 103)
+
     doc.setFont("helvetica", "normal")
     const splitDesc = doc.splitTextToSize(`Detalle/Descripción: ${datos.descripcion || 'Sin detalle'}`, 170)
-    doc.text(splitDesc, 20, 103)
+    doc.text(splitDesc, 20, 111)
 
-    // Firma
-    doc.text("______________________________", 105, 150, { align: "center" })
-    doc.text("Firma del Beneficiario", 105, 158, { align: "center" })
+    doc.text("______________________________", 105, 155, { align: "center" })
+    doc.text("Firma del Beneficiario", 105, 163, { align: "center" })
 
     doc.save(`comprobante_${datos.dni}_${Date.now()}.pdf`)
   }
@@ -140,10 +138,12 @@ export default function CargarAyudaPage() {
       fecha: fechaActual,
       tipo_ayuda: tipoAyuda,
       descripcion: descripcion.trim(),
-      operador: operador.trim()
+      operador: operador.trim(),
+      area
     }
 
     const registroGuardado = {
+      area,
       operador,
       dni,
       nombre,
@@ -154,12 +154,11 @@ export default function CargarAyudaPage() {
       fecha: fechaActual
     }
 
-    // 1. Si está sin red, delegar directamente a guardado offline local
     if (typeof window !== 'undefined' && !navigator.onLine) {
       try {
         await guardarEntregaOffline(personaDatos, entregaDatos)
         setLastEntry(registroGuardado)
-        setSuccessMsg(`⚠️ Modo Offline: Registro guardado localmente para el DNI ${dni}. Se sincronizará automáticamente al volver la red.`)
+        setSuccessMsg(`⚠️ Modo Offline: Registro guardado localmente (${area}) para el DNI ${dni}. Se sincronizará al volver la red.`)
         limpiarCampos()
       } catch (err: any) {
         alert("Error al guardar localmente: " + err.message)
@@ -169,7 +168,6 @@ export default function CargarAyudaPage() {
       return
     }
 
-    // 2. Intentar guardado directo en Supabase si hay red activa
     try {
       const { error: errPersona } = await supabase
         .from('personas')
@@ -187,7 +185,7 @@ export default function CargarAyudaPage() {
       if (errEntrega) throw errEntrega
 
       setLastEntry(registroGuardado)
-      setSuccessMsg(`¡Registro guardado correctamente en la base de datos para el DNI ${dni}!`)
+      setSuccessMsg(`¡Registro guardado correctamente en ${area} para el DNI ${dni}!`)
       limpiarCampos()
 
     } catch (err: any) {
@@ -195,7 +193,7 @@ export default function CargarAyudaPage() {
       try {
         await guardarEntregaOffline(personaDatos, entregaDatos)
         setLastEntry(registroGuardado)
-        setSuccessMsg(`⚠️ Registro respaldado en el dispositivo para el DNI ${dni}. Se subirá automáticamente cuando la red esté estable.`)
+        setSuccessMsg(`⚠️ Registro respaldado en el dispositivo (${area}) para el DNI ${dni}. Se subirá automáticamente cuando la red esté estable.`)
         limpiarCampos()
       } catch (dexieErr: any) {
         alert("Error al respaldar en el dispositivo: " + dexieErr.message)
@@ -217,11 +215,11 @@ export default function CargarAyudaPage() {
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-          <span>📋</span> Sistema de Gestión - Desarrollo Social
+          <span>📋</span> Sistema de Gestión Municipal - Loreto
         </h1>
         <span className={`text-xs px-3 py-1 rounded-full font-semibold border ${
-          isOnline 
-            ? 'bg-emerald-950/80 border-emerald-600 text-emerald-400' 
+          isOnline
+            ? 'bg-emerald-950/80 border-emerald-600 text-emerald-400'
             : 'bg-amber-950/80 border-amber-600 text-amber-400'
         }`}>
           {isOnline ? '🟢 Online' : '🟠 Modo Offline'}
@@ -265,17 +263,36 @@ export default function CargarAyudaPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-6">
-              <div>
-                <label className="block text-sm font-semibold text-slate-300 mb-1">
-                  Nombre/Legajo del Operador Responsable *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={operador}
-                  onChange={(e) => setOperador(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
-                />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-300 mb-1">
+                    Área Municipal que entrega *
+                  </label>
+                  <select
+                    value={area}
+                    onChange={(e) => setArea(e.target.value as AreaMunicipal)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
+                  >
+                    {AREAS_MUNICIPALES.map((itemArea) => (
+                      <option key={itemArea} value={itemArea}>
+                        {itemArea}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-slate-300 mb-1">
+                    Nombre/Legajo del Operador Responsable *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={operador}
+                    onChange={(e) => setOperador(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
               </div>
 
               <hr className="border-slate-800" />
