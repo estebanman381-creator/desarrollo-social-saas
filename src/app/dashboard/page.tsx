@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import * as XLSX from 'xlsx'
 import { validarClaveAcceso, PerfilAcceso, AREAS_MUNICIPALES } from '@/lib/areas'
 
 interface Entrega {
@@ -19,6 +20,7 @@ interface Persona {
   nombre?: string
   apellido?: string
   nombre_completo?: string
+  direccion?: string
 }
 
 const MESES = [
@@ -80,6 +82,7 @@ export default function DashboardPage() {
   const [entregas, setEntregas] = useState<Entrega[]>([])
   const [mapaPersonas, setMapaPersonas] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
+  const [exportando, setExportando] = useState(false)
 
   const [anioSeleccionado, setAnioSeleccionado] = useState<string>('TODOS')
   const [mesSeleccionado, setMesSeleccionado] = useState<string>('TODOS')
@@ -106,7 +109,6 @@ export default function DashboardPage() {
       .select('*')
       .order('id', { ascending: false })
 
-    // Si es un área específica, filtramos directo desde la base de datos
     if (perfilActivo.rol === 'AREA' && perfilActivo.area) {
       queryEntregas = queryEntregas.eq('area', perfilActivo.area)
     }
@@ -138,6 +140,81 @@ export default function DashboardPage() {
     setLoading(false)
   }
 
+  const exportarBackupCompleto = async () => {
+    if (!perfil || exportando) return
+    setExportando(true)
+
+    try {
+      const [resEntregas, resPersonas] = await Promise.all([
+        supabase.from('entregas').select('*').order('id', { ascending: true }),
+        supabase.from('personas').select('*').order('apellido', { ascending: true }),
+      ])
+
+      if (resEntregas.error) throw resEntregas.error
+      if (resPersonas.error) throw resPersonas.error
+
+      const listaEntregas = resEntregas.data || []
+      const listaPersonas = resPersonas.data || []
+
+      const mapaDir: Record<string, string> = {}
+      const mapaNombres: Record<string, string> = {}
+
+      listaPersonas.forEach((p: any) => {
+        if (!p.dni) return
+        const dniLimpio = String(p.dni).trim()
+        mapaDir[dniLimpio] = p.direccion || 'S/D'
+        mapaNombres[dniLimpio] =
+          p.nombre_completo || [p.apellido, p.nombre].filter(Boolean).join(', ') || 'Sin nombre'
+      })
+
+      const entregasPermitidas =
+        perfil.rol === 'AREA' && perfil.area
+          ? listaEntregas.filter((e: any) => e.area === perfil.area)
+          : listaEntregas
+
+      const hojaEntregas = entregasPermitidas.map((e: any) => {
+        const dni = String(e.dni_persona || '').trim()
+        return {
+          ID: e.id,
+          Fecha_Hora: e.fecha || '',
+          Area: e.area || 'Secretaría de Gobierno',
+          DNI: dni,
+          Beneficiario: mapaNombres[dni] || 'Sin nombre registrado',
+          Domicilio: mapaDir[dni] || 'S/D',
+          Tipo_Ayuda: e.tipo_ayuda || '',
+          Descripcion: e.descripcion || '',
+          Operador: e.operador || '',
+        }
+      })
+
+      const hojaPersonas = listaPersonas.map((p: any) => ({
+        DNI: p.dni,
+        Apellido: p.apellido,
+        Nombre: p.nombre,
+        Domicilio: p.direccion || 'S/D',
+      }))
+
+      const libro = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(hojaEntregas), 'Entregas')
+
+      if (perfil.rol === 'INTENDENTE') {
+        XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(hojaPersonas), 'Beneficiarios')
+      }
+
+      const fechaHoy = new Date().toISOString().slice(0, 10)
+      const sufijo =
+        perfil.rol === 'INTENDENTE'
+          ? 'COMPLETO'
+          : (perfil.area || 'Area').replace(/\s+/g, '_')
+
+      XLSX.writeFile(libro, `Backup_Loreto_${sufijo}_${fechaHoy}.xlsx`)
+    } catch (err: any) {
+      alert('Error al generar el respaldo Excel: ' + err.message)
+    } finally {
+      setExportando(false)
+    }
+  }
+
   const aniosSet = new Set<number>([2026])
   entregas.forEach((e) => {
     const parsed = extraerMesYAnio(e.fecha)
@@ -148,7 +225,6 @@ export default function DashboardPage() {
   const aniosDisponibles = Array.from(aniosSet).sort((a, b) => b - a)
 
   const entregasFiltradas = entregas.filter((entrega) => {
-    // Filtro adicional por área solo disponible para el Intendente
     if (
       perfil?.rol === 'INTENDENTE' &&
       areaIntendenteSeleccionada !== 'TODAS' &&
@@ -229,13 +305,23 @@ export default function DashboardPage() {
               <span>
                 Acceso concedido: <strong>{perfil.etiqueta}</strong>
               </span>
-              <button
-                type="button"
-                onClick={() => fetchMetrics(perfil)}
-                className="text-xs bg-emerald-900/60 hover:bg-emerald-800/80 border border-emerald-700 px-3 py-1 rounded-md text-emerald-200 transition-all"
-              >
-                🔄 Actualizar datos
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={exportarBackupCompleto}
+                  disabled={exportando}
+                  className="text-xs bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium px-3 py-1 rounded-md transition-all"
+                >
+                  {exportando ? '⏳ Generando...' : '📥 Descargar Backup Excel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fetchMetrics(perfil)}
+                  className="text-xs bg-emerald-900/60 hover:bg-emerald-800/80 border border-emerald-700 px-3 py-1 rounded-md text-emerald-200 transition-all"
+                >
+                  🔄 Actualizar datos
+                </button>
+              </div>
             </div>
 
             {loading ? (
