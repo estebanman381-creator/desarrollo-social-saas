@@ -8,6 +8,14 @@ import { AREAS_MUNICIPALES, AreaMunicipal } from '@/lib/areas'
 
 const CLAVE_TRABAJADORES = "dsdatos"
 
+function formatearPesos(valor: number): string {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    maximumFractionDigits: 0,
+  }).format(valor || 0)
+}
+
 export default function CargarAyudaPage() {
   const [passInput, setPassInput] = useState('')
   const [isAuthenticated, setIsAuthenticated] = useState(false)
@@ -21,6 +29,7 @@ export default function CargarAyudaPage() {
   const [apellido, setApellido] = useState('')
   const [direccion, setDireccion] = useState('')
   const [tipoAyuda, setTipoAyuda] = useState('Materiales de Construcción')
+  const [monto, setMonto] = useState('')
   const [descripcion, setDescripcion] = useState('')
 
   // Estados de proceso y conexión
@@ -103,13 +112,14 @@ export default function CargarAyudaPage() {
 
     doc.setFont("helvetica", "bold")
     doc.text(`Tipo de Ayuda: ${datos.tipoAyuda}`, 20, 103)
+    doc.text(`Importe / Monto: ${formatearPesos(datos.monto)}`, 20, 111)
 
     doc.setFont("helvetica", "normal")
     const splitDesc = doc.splitTextToSize(`Detalle/Descripción: ${datos.descripcion || 'Sin detalle'}`, 170)
-    doc.text(splitDesc, 20, 111)
+    doc.text(splitDesc, 20, 120)
 
-    doc.text("______________________________", 105, 155, { align: "center" })
-    doc.text("Firma del Beneficiario", 105, 163, { align: "center" })
+    doc.text("______________________________", 105, 160, { align: "center" })
+    doc.text("Firma del Beneficiario", 105, 168, { align: "center" })
 
     doc.save(`comprobante_${datos.dni}_${Date.now()}.pdf`)
   }
@@ -126,6 +136,7 @@ export default function CargarAyudaPage() {
     setSuccessMsg('')
 
     const fechaActual = new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })
+    const montoNumerico = monto.trim() ? Number(monto.replace(',', '.')) : 0
 
     const personaDatos = {
       dni: dni.trim(),
@@ -139,7 +150,8 @@ export default function CargarAyudaPage() {
       tipo_ayuda: tipoAyuda,
       descripcion: descripcion.trim(),
       operador: operador.trim(),
-      area
+      area,
+      monto: isNaN(montoNumerico) ? 0 : montoNumerico
     }
 
     const registroGuardado = {
@@ -151,6 +163,7 @@ export default function CargarAyudaPage() {
       direccion,
       tipoAyuda,
       descripcion,
+      monto: entregaDatos.monto,
       fecha: fechaActual
     }
 
@@ -208,6 +221,7 @@ export default function CargarAyudaPage() {
     setNombre('')
     setApellido('')
     setDireccion('')
+    setMonto('')
     setDescripcion('')
   }
 
@@ -339,21 +353,38 @@ export default function CargarAyudaPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-300 mb-1">Tipo de Ayuda</label>
-                <select
-                  value={tipoAyuda}
-                  onChange={(e) => setTipoAyuda(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
-                >
-                  <option value="Materiales de Construcción">Materiales de Construcción</option>
-                  <option value="Módulo Alimentario">Módulo Alimentario</option>
-                  <option value="Subsidio Económico">Subsidio Económico</option>
-                  <option value="Medicamentos">Medicamentos</option>
-                  <option value="Asistencia Directa">Asistencia Directa</option>
-                  <option value="Trámites">Trámites</option>
-                  <option value="Otros">Otros</option>
-                </select>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-300 mb-1">Tipo de Ayuda</label>
+                  <select
+                    value={tipoAyuda}
+                    onChange={(e) => setTipoAyuda(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="Materiales de Construcción">Materiales de Construcción</option>
+                    <option value="Módulo Alimentario">Módulo Alimentario</option>
+                    <option value="Subsidio Económico">Subsidio Económico</option>
+                    <option value="Medicamentos">Medicamentos</option>
+                    <option value="Asistencia Directa">Asistencia Directa</option>
+                    <option value="Trámites">Trámites</option>
+                    <option value="Otros">Otros</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-slate-300 mb-1">
+                    Importe / Monto ($)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={monto}
+                    onChange={(e) => setMonto(e.target.value)}
+                    placeholder="Ej: 25000 (opcional)"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
               </div>
 
               <div>

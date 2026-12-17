@@ -13,6 +13,7 @@ interface Entrega {
   descripcion?: string
   operador?: string
   area?: string
+  monto?: number
 }
 
 interface Persona {
@@ -37,6 +38,14 @@ const MESES = [
   { value: '11', label: 'Noviembre' },
   { value: '12', label: 'Diciembre' },
 ]
+
+function formatearPesos(valor: number): string {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    maximumFractionDigits: 0,
+  }).format(valor || 0)
+}
 
 function extraerMesYAnio(fechaStr?: string): { mes: number; anio: number } | null {
   if (!fechaStr) return null
@@ -182,6 +191,7 @@ export default function DashboardPage() {
           Beneficiario: mapaNombres[dni] || 'Sin nombre registrado',
           Domicilio: mapaDir[dni] || 'S/D',
           Tipo_Ayuda: e.tipo_ayuda || '',
+          Monto_ARS: Number(e.monto) || 0,
           Descripcion: e.descripcion || '',
           Operador: e.operador || '',
         }
@@ -249,17 +259,25 @@ export default function DashboardPage() {
   })
 
   const totalAyudas = entregasFiltradas.length
+  const totalInvertido = entregasFiltradas.reduce(
+    (acc, item) => acc + (Number(item.monto) || 0),
+    0
+  )
   const beneficiariosUnicos = new Set(entregasFiltradas.map((e) => e.dni_persona)).size
   const tiposDistintos = new Set(entregasFiltradas.map((e) => e.tipo_ayuda)).size
 
-  const desgloseTipo: Record<string, number> = {}
+  const desgloseTipo: Record<string, { cantidad: number; monto: number }> = {}
   entregasFiltradas.forEach((curr) => {
     const tipo = curr.tipo_ayuda || 'Otros'
-    desgloseTipo[tipo] = (desgloseTipo[tipo] || 0) + 1
+    if (!desgloseTipo[tipo]) {
+      desgloseTipo[tipo] = { cantidad: 0, monto: 0 }
+    }
+    desgloseTipo[tipo].cantidad += 1
+    desgloseTipo[tipo].monto += Number(curr.monto) || 0
   })
 
-  const desgloseOrdenado: [string, number][] = Object.entries(desgloseTipo).sort(
-    (a, b) => b[1] - a[1]
+  const desgloseOrdenado = Object.entries(desgloseTipo).sort(
+    (a, b) => b[1].cantidad - a[1].cantidad
   )
 
   const nombreMes = MESES.find((m) => m.value === mesSeleccionado)?.label
@@ -418,7 +436,11 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="bg-slate-800/60 border border-slate-700 p-5 rounded-xl">
+                        <p className="text-xs text-slate-400 font-semibold uppercase">Total Invertido</p>
+                        <p className="text-2xl font-bold text-amber-400 mt-1">{formatearPesos(totalInvertido)}</p>
+                      </div>
                       <div className="bg-slate-800/60 border border-slate-700 p-5 rounded-xl">
                         <p className="text-xs text-slate-400 font-semibold uppercase">Total Ayudas</p>
                         <p className="text-3xl font-bold text-blue-400 mt-1">{totalAyudas}</p>
@@ -428,7 +450,7 @@ export default function DashboardPage() {
                         <p className="text-3xl font-bold text-emerald-400 mt-1">{beneficiariosUnicos}</p>
                       </div>
                       <div className="bg-slate-800/60 border border-slate-700 p-5 rounded-xl">
-                        <p className="text-xs text-slate-400 font-semibold uppercase">Tipos de Ayuda Distintos</p>
+                        <p className="text-xs text-slate-400 font-semibold uppercase">Tipos Distintos</p>
                         <p className="text-3xl font-bold text-purple-400 mt-1">{tiposDistintos}</p>
                       </div>
                     </div>
@@ -444,15 +466,19 @@ export default function DashboardPage() {
                           <table className="w-full text-left text-sm text-slate-300">
                             <thead className="bg-slate-800 text-slate-200 font-semibold border-b border-slate-700">
                               <tr>
-                                <th className="p-3">Tipo de Ayuda</th>
-                                <th className="p-3 text-right">Total</th>
+                                <th className="p-3">Tipo</th>
+                                <th className="p-3 text-right">Cant.</th>
+                                <th className="p-3 text-right">Invertido</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800">
-                              {desgloseOrdenado.map(([tipo, cantidad]) => (
+                              {desgloseOrdenado.map(([tipo, data]) => (
                                 <tr key={tipo} className="hover:bg-slate-800/50">
                                   <td className="p-3 font-medium text-slate-200">{tipo}</td>
-                                  <td className="p-3 text-right font-mono font-bold text-blue-400">{cantidad}</td>
+                                  <td className="p-3 text-right font-mono font-bold text-blue-400">{data.cantidad}</td>
+                                  <td className="p-3 text-right font-mono text-amber-300 whitespace-nowrap">
+                                    {formatearPesos(data.monto)}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>
@@ -476,6 +502,7 @@ export default function DashboardPage() {
                                 <th className="p-3">Día</th>
                                 <th className="p-3">Beneficiario</th>
                                 <th className="p-3">Tipo de Ayuda</th>
+                                <th className="p-3 text-right">Monto</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800">
@@ -509,6 +536,9 @@ export default function DashboardPage() {
                                     </td>
                                     <td className="p-3 text-slate-200">
                                       {entrega.tipo_ayuda || '-'}
+                                    </td>
+                                    <td className="p-3 text-right font-mono text-amber-300 whitespace-nowrap">
+                                      {Number(entrega.monto) > 0 ? formatearPesos(Number(entrega.monto)) : '-'}
                                     </td>
                                   </tr>
                                 )

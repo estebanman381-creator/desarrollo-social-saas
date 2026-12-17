@@ -16,6 +16,7 @@ export interface EntregaOffline {
     descripcion: string
     operador: string
     area: string
+    monto: number
   }
   synced: number
 }
@@ -79,7 +80,8 @@ export async function sincronizarDatosPendientes() {
             tipo_ayuda: item.entrega.tipo_ayuda,
             descripcion: item.entrega.descripcion,
             operador: item.entrega.operador,
-            area: item.entrega.area || 'Secretaría de Gobierno'
+            area: item.entrega.area || 'Secretaría de Gobierno',
+            monto: Number(item.entrega.monto) || 0
           }, { onConflict: 'uuid' })
 
         if (errEntrega) throw errEntrega
