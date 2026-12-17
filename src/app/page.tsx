@@ -367,6 +367,8 @@ export default function CargarAyudaPage() {
                     <option value="Medicamentos">Medicamentos</option>
                     <option value="Asistencia Directa">Asistencia Directa</option>
                     <option value="Trámites">Trámites</option>
+                    <option value="Pago de Servicios">Pago de Servicios</option>
+                    <option value="Compra y Suministro">Compra y Suministro</option>
                     <option value="Otros">Otros</option>
                   </select>
                 </div>
