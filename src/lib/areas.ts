@@ -1,7 +1,7 @@
 export const AREAS_MUNICIPALES = [
   'Secretaría de Gobierno',
   'Secretaría de Acción Social',
-  'Obras Públicas',
+  'Secretaría de Obras Públicas',
   'Dirección de Deportes',
   'Dirección de Educación',
   'Dirección de Cultura',
@@ -20,7 +20,7 @@ const CLAVES_POR_PERFIL: Record<string, PerfilAcceso> = {
   intendente26: { rol: 'INTENDENTE', etiqueta: 'Intendente (Todas las Áreas)' },
   gobierno26: { rol: 'AREA', area: 'Secretaría de Gobierno', etiqueta: 'Secretaría de Gobierno' },
   social26: { rol: 'AREA', area: 'Secretaría de Acción Social', etiqueta: 'Secretaría de Acción Social' },
-  obras26: { rol: 'AREA', area: 'Obras Públicas', etiqueta: 'Obras Públicas' },
+  obras26: { rol: 'AREA', area: 'Secretaría de Obras Públicas', etiqueta: 'Secretaría de Obras Públicas' },
   deportes26: { rol: 'AREA', area: 'Dirección de Deportes', etiqueta: 'Dirección de Deportes' },
   educacion26: { rol: 'AREA', area: 'Dirección de Educación', etiqueta: 'Dirección de Educación' },
   cultura26: { rol: 'AREA', area: 'Dirección de Cultura', etiqueta: 'Dirección de Cultura' },
