@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import Link from "next/link";
 import RegisterSW from "@/components/Register.SW";
 import "./globals.css";
+import BotonActualizar from "@/components/BotonActualizar";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -67,7 +68,9 @@ export default function RootLayout({
                 </nav>
               </div>
             </div>
-
+            
+            <BotonActualizar />
+            
             {/* Footer Lateral */}
             <div className="p-4 m-4 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-400 space-y-1">
               <p className="font-semibold text-slate-200">Municipalidad de Loreto</p>
