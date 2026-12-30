@@ -3,7 +3,14 @@
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import * as XLSX from 'xlsx'
-import { validarClaveAcceso, PerfilAcceso, AREAS_MUNICIPALES } from '@/lib/areas'
+import { AREAS_MUNICIPALES } from '@/lib/areas'
+
+interface PerfilAcceso {
+  id: string
+  rol: 'INTENDENTE' | 'AREA'
+  area?: string | null
+  etiqueta: string
+}
 
 interface Entrega {
   id?: string | number
@@ -84,10 +91,22 @@ function formatearSoloDia(fechaStr?: string): string {
 }
 
 export default function DashboardPage() {
+  // Estados de login
+  const [areaLogin, setAreaLogin] = useState<string>('INTENDENTE')
   const [passInput, setPassInput] = useState('')
   const [perfil, setPerfil] = useState<PerfilAcceso | null>(null)
-  const [errorPass, setErrorPass] = useState(false)
+  const [errorPass, setErrorPass] = useState('')
+  const [verificando, setVerificando] = useState(false)
 
+  // Estados de cambio de contraseña
+  const [mostrarModalClave, setMostrarModalClave] = useState(false)
+  const [claveActual, setClaveActual] = useState('')
+  const [claveNueva, setClaveNueva] = useState('')
+  const [claveConfirmar, setClaveConfirmar] = useState('')
+  const [msgClave, setMsgClave] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
+  const [guardandoClave, setGuardandoClave] = useState(false)
+
+  // Estados de datos
   const [entregas, setEntregas] = useState<Entrega[]>([])
   const [mapaPersonas, setMapaPersonas] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
@@ -97,15 +116,73 @@ export default function DashboardPage() {
   const [mesSeleccionado, setMesSeleccionado] = useState<string>('TODOS')
   const [areaIntendenteSeleccionada, setAreaIntendenteSeleccionada] = useState<string>('TODAS')
 
-  function handleLogin(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
-    const acceso = validarClaveAcceso(passInput)
-    if (acceso) {
-      setPerfil(acceso)
-      setErrorPass(false)
-      fetchMetrics(acceso)
-    } else {
-      setErrorPass(true)
+    if (!passInput.trim()) return
+    setVerificando(true)
+    setErrorPass('')
+
+    try {
+      const { data, error } = await supabase.rpc('validar_acceso_area', {
+        p_id: areaLogin,
+        p_clave: passInput.trim(),
+      })
+
+      if (error) throw error
+
+      if (data) {
+        const perfilAcceso = data as PerfilAcceso
+        setPerfil(perfilAcceso)
+        setPassInput('')
+        fetchMetrics(perfilAcceso)
+      } else {
+        setErrorPass('Contraseña incorrecta para el área seleccionada.')
+      }
+    } catch (err: any) {
+      setErrorPass('Error de conexión al validar la clave: ' + err.message)
+    } finally {
+      setVerificando(false)
+    }
+  }
+
+  async function handleCambiarClave(e: React.FormEvent) {
+    e.preventDefault()
+    if (!perfil) return
+    setMsgClave(null)
+
+    if (claveNueva.trim().length < 4) {
+      setMsgClave({ tipo: 'error', texto: 'La nueva contraseña debe tener al menos 4 caracteres.' })
+      return
+    }
+
+    if (claveNueva !== claveConfirmar) {
+      setMsgClave({ tipo: 'error', texto: 'Las contraseñas nuevas no coinciden.' })
+      return
+    }
+
+    setGuardandoClave(true)
+
+    try {
+      const { data, error } = await supabase.rpc('cambiar_clave_area', {
+        p_id: perfil.id,
+        p_clave_actual: claveActual.trim(),
+        p_clave_nueva: claveNueva.trim(),
+      })
+
+      if (error) throw error
+
+      if (data === true) {
+        setMsgClave({ tipo: 'ok', texto: '¡Contraseña actualizada correctamente! Usá la nueva en tu próximo ingreso.' })
+        setClaveActual('')
+        setClaveNueva('')
+        setClaveConfirmar('')
+      } else {
+        setMsgClave({ tipo: 'error', texto: 'La contraseña actual es incorrecta.' })
+      }
+    } catch (err: any) {
+      setMsgClave({ tipo: 'error', texto: 'Error al actualizar: ' + err.message })
+    } finally {
+      setGuardandoClave(false)
     }
   }
 
@@ -299,7 +376,24 @@ export default function DashboardPage() {
           <form onSubmit={handleLogin} className="space-y-4 max-w-md">
             <div>
               <label className="block text-sm font-medium text-slate-300 mb-1">
-                Ingrese su clave de Área o Intendencia:
+                Seleccione su Área o Cargo:
+              </label>
+              <select
+                value={areaLogin}
+                onChange={(e) => setAreaLogin(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-blue-500"
+              >
+                <option value="INTENDENTE">Intendente (Todas las Áreas)</option>
+                {AREAS_MUNICIPALES.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1">
+                Contraseña:
               </label>
               <input
                 type="password"
@@ -309,12 +403,13 @@ export default function DashboardPage() {
                 placeholder="Contraseña..."
               />
             </div>
-            {errorPass && <p className="text-red-400 text-sm">Contraseña incorrecta.</p>}
+            {errorPass && <p className="text-red-400 text-sm">{errorPass}</p>}
             <button
               type="submit"
-              className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-5 py-2 rounded-lg text-sm transition-all"
+              disabled={verificando}
+              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-medium px-5 py-2 rounded-lg text-sm transition-all"
             >
-              Ingresar
+              {verificando ? 'Verificando...' : 'Ingresar'}
             </button>
           </form>
         ) : (
@@ -323,7 +418,20 @@ export default function DashboardPage() {
               <span>
                 Acceso concedido: <strong>{perfil.etiqueta}</strong>
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMsgClave(null)
+                    setClaveActual('')
+                    setClaveNueva('')
+                    setClaveConfirmar('')
+                    setMostrarModalClave(true)
+                  }}
+                  className="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-medium px-3 py-1 rounded-md transition-all"
+                >
+                  🔑 Cambiar contraseña
+                </button>
                 <button
                   type="button"
                   onClick={exportarBackupCompleto}
@@ -341,6 +449,78 @@ export default function DashboardPage() {
                 </button>
               </div>
             </div>
+
+            {mostrarModalClave && (
+              <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-semibold text-white">
+                    🔑 Cambiar contraseña de {perfil.etiqueta}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarModalClave(false)}
+                    className="text-slate-400 hover:text-white text-sm"
+                  >
+                    ✕ Cerrar
+                  </button>
+                </div>
+
+                <form onSubmit={handleCambiarClave} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Contraseña actual *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveActual}
+                      onChange={(e) => setClaveActual(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Nueva contraseña *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveNueva}
+                      onChange={(e) => setClaveNueva(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Repetir nueva contraseña *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveConfirmar}
+                      onChange={(e) => setClaveConfirmar(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      {msgClave && (
+                        <p className={`text-sm ${msgClave.tipo === 'ok' ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {msgClave.texto}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={guardandoClave}
+                      className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg transition-all"
+                    >
+                      {guardandoClave ? 'Guardando...' : 'Guardar nueva contraseña'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
             {loading ? (
               <div className="text-slate-400 text-center py-8">Cargando estadísticas...</div>

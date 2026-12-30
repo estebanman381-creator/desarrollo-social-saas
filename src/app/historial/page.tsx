@@ -4,27 +4,111 @@ import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
-import { validarClaveAcceso, PerfilAcceso, AREAS_MUNICIPALES } from '@/lib/areas'
+import { AREAS_MUNICIPALES } from '@/lib/areas'
+
+interface PerfilAcceso {
+  id: string
+  rol: 'INTENDENTE' | 'AREA'
+  area?: string | null
+  etiqueta: string
+}
+
+function formatearPesos(valor: number): string {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    maximumFractionDigits: 0,
+  }).format(valor || 0)
+}
 
 export default function HistorialPage() {
+  // Estados de login
+  const [areaLogin, setAreaLogin] = useState<string>('INTENDENTE')
   const [passInput, setPassInput] = useState('')
   const [perfil, setPerfil] = useState<PerfilAcceso | null>(null)
-  const [errorPass, setErrorPass] = useState(false)
+  const [errorPass, setErrorPass] = useState('')
+  const [verificando, setVerificando] = useState(false)
 
+  // Estados de cambio de contraseña
+  const [mostrarModalClave, setMostrarModalClave] = useState(false)
+  const [claveActual, setClaveActual] = useState('')
+  const [claveNueva, setClaveNueva] = useState('')
+  const [claveConfirmar, setClaveConfirmar] = useState('')
+  const [msgClave, setMsgClave] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
+  const [guardandoClave, setGuardandoClave] = useState(false)
+
+  // Estados de búsqueda
   const [busqueda, setBusqueda] = useState('')
   const [filtroAreaIntendente, setFiltroAreaIntendente] = useState<string>('TODAS')
   const [resultados, setResultados] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
 
-  function handleLogin(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
-    const acceso = validarClaveAcceso(passInput)
-    if (acceso) {
-      setPerfil(acceso)
-      setErrorPass(false)
-    } else {
-      setErrorPass(true)
+    if (!passInput.trim()) return
+    setVerificando(true)
+    setErrorPass('')
+
+    try {
+      const { data, error } = await supabase.rpc('validar_acceso_area', {
+        p_id: areaLogin,
+        p_clave: passInput.trim(),
+      })
+
+      if (error) throw error
+
+      if (data) {
+        setPerfil(data as PerfilAcceso)
+        setPassInput('')
+      } else {
+        setErrorPass('Contraseña incorrecta para el área seleccionada.')
+      }
+    } catch (err: any) {
+      setErrorPass('Error de conexión al validar la clave: ' + err.message)
+    } finally {
+      setVerificando(false)
+    }
+  }
+
+  async function handleCambiarClave(e: React.FormEvent) {
+    e.preventDefault()
+    if (!perfil) return
+    setMsgClave(null)
+
+    if (claveNueva.trim().length < 4) {
+      setMsgClave({ tipo: 'error', texto: 'La nueva contraseña debe tener al menos 4 caracteres.' })
+      return
+    }
+
+    if (claveNueva !== claveConfirmar) {
+      setMsgClave({ tipo: 'error', texto: 'Las contraseñas nuevas no coinciden.' })
+      return
+    }
+
+    setGuardandoClave(true)
+
+    try {
+      const { data, error } = await supabase.rpc('cambiar_clave_area', {
+        p_id: perfil.id,
+        p_clave_actual: claveActual.trim(),
+        p_clave_nueva: claveNueva.trim(),
+      })
+
+      if (error) throw error
+
+      if (data === true) {
+        setMsgClave({ tipo: 'ok', texto: '¡Contraseña actualizada correctamente! Usá la nueva en tu próximo ingreso.' })
+        setClaveActual('')
+        setClaveNueva('')
+        setClaveConfirmar('')
+      } else {
+        setMsgClave({ tipo: 'error', texto: 'La contraseña actual es incorrecta.' })
+      }
+    } catch (err: any) {
+      setMsgClave({ tipo: 'error', texto: 'Error al actualizar: ' + err.message })
+    } finally {
+      setGuardandoClave(false)
     }
   }
 
@@ -51,7 +135,7 @@ export default function HistorialPage() {
           dataPersonas.map(async (persona) => {
             let query = supabase
               .from('entregas')
-              .select('fecha, tipo_ayuda, descripcion, operador, area')
+              .select('fecha, tipo_ayuda, descripcion, operador, area, monto')
               .eq('dni_persona', persona.dni)
               .order('id', { ascending: false })
 
@@ -96,6 +180,7 @@ export default function HistorialPage() {
             'Área': entrega.area || 'Secretaría de Gobierno',
             'Fecha y Hora': entrega.fecha || 'S/F',
             'Tipo de Ayuda': entrega.tipo_ayuda,
+            'Monto_ARS': Number(entrega.monto) || 0,
             'Descripción': entrega.descripcion || 'Sin detalle',
             'Operador': entrega.operador || 'Sistema'
           })
@@ -133,14 +218,15 @@ export default function HistorialPage() {
 
     doc.line(20, 90, 190, 90)
     doc.text(`Tipo de Ayuda: ${entrega.tipo_ayuda}`, 20, 100)
-    doc.text(`Descripción / Detalle: ${entrega.descripcion || 'Sin detalle'}`, 20, 108)
-    doc.text(`Operador Registrante: ${entrega.operador || 'Sistema'}`, 20, 116)
+    doc.text(`Importe / Monto: ${formatearPesos(Number(entrega.monto) || 0)}`, 20, 108)
+    doc.text(`Descripción / Detalle: ${entrega.descripcion || 'Sin detalle'}`, 20, 116)
+    doc.text(`Operador Registrante: ${entrega.operador || 'Sistema'}`, 20, 124)
 
-    doc.line(20, 148, 80, 148)
-    doc.text("Firma del Beneficiario", 30, 154)
+    doc.line(20, 156, 80, 156)
+    doc.text("Firma del Beneficiario", 30, 162)
 
-    doc.line(130, 148, 190, 148)
-    doc.text("Firma Responsable", 145, 154)
+    doc.line(130, 156, 190, 156)
+    doc.text("Firma Responsable", 145, 162)
 
     doc.save(`Recibo_${persona.dni}_${entrega.tipo_ayuda.replace(/\s+/g, '_')}.pdf`)
   }
@@ -156,7 +242,24 @@ export default function HistorialPage() {
           <form onSubmit={handleLogin} className="space-y-4 max-w-md">
             <div>
               <label className="block text-sm font-medium text-slate-300 mb-1">
-                Ingrese su clave de Área o Intendencia:
+                Seleccione su Área o Cargo:
+              </label>
+              <select
+                value={areaLogin}
+                onChange={(e) => setAreaLogin(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-blue-500"
+              >
+                <option value="INTENDENTE">Intendente (Todas las Áreas)</option>
+                {AREAS_MUNICIPALES.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1">
+                Contraseña:
               </label>
               <input
                 type="password"
@@ -166,12 +269,13 @@ export default function HistorialPage() {
                 placeholder="Contraseña..."
               />
             </div>
-            {errorPass && <p className="text-red-400 text-sm">Contraseña incorrecta.</p>}
+            {errorPass && <p className="text-red-400 text-sm">{errorPass}</p>}
             <button
               type="submit"
-              className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-5 py-2 rounded-lg text-sm transition-all"
+              disabled={verificando}
+              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-medium px-5 py-2 rounded-lg text-sm transition-all"
             >
-              Ingresar
+              {verificando ? 'Verificando...' : 'Ingresar'}
             </button>
           </form>
         ) : (
@@ -180,15 +284,102 @@ export default function HistorialPage() {
               <span>
                 Acceso concedido: <strong>{perfil.etiqueta}</strong>
               </span>
-              {resultados.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={exportarExcel}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1 rounded text-xs transition-all flex items-center gap-1"
+                  type="button"
+                  onClick={() => {
+                    setMsgClave(null)
+                    setClaveActual('')
+                    setClaveNueva('')
+                    setClaveConfirmar('')
+                    setMostrarModalClave(true)
+                  }}
+                  className="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-medium px-3 py-1 rounded-md transition-all"
                 >
-                  📊 Exportar a Excel
+                  🔑 Cambiar contraseña
                 </button>
-              )}
+                {resultados.length > 0 && (
+                  <button
+                    onClick={exportarExcel}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1 rounded text-xs transition-all flex items-center gap-1"
+                  >
+                    📊 Exportar a Excel
+                  </button>
+                )}
+              </div>
             </div>
+
+            {mostrarModalClave && (
+              <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-semibold text-white">
+                    🔑 Cambiar contraseña de {perfil.etiqueta}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarModalClave(false)}
+                    className="text-slate-400 hover:text-white text-sm"
+                  >
+                    ✕ Cerrar
+                  </button>
+                </div>
+
+                <form onSubmit={handleCambiarClave} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Contraseña actual *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveActual}
+                      onChange={(e) => setClaveActual(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Nueva contraseña *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveNueva}
+                      onChange={(e) => setClaveNueva(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Repetir nueva contraseña *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={claveConfirmar}
+                      onChange={(e) => setClaveConfirmar(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      {msgClave && (
+                        <p className={`text-sm ${msgClave.tipo === 'ok' ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {msgClave.texto}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={guardandoClave}
+                      className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg transition-all"
+                    >
+                      {guardandoClave ? 'Guardando...' : 'Guardar nueva contraseña'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
             <form onSubmit={handleSearch} className="flex flex-col md:flex-row gap-3">
               <input
@@ -244,6 +435,7 @@ export default function HistorialPage() {
                                 <th className="p-3">Fecha y Hora</th>
                                 <th className="p-3">Área</th>
                                 <th className="p-3">Tipo de Ayuda</th>
+                                <th className="p-3 text-right">Monto</th>
                                 <th className="p-3">Descripción</th>
                                 <th className="p-3">Operador</th>
                                 <th className="p-3 text-center">Acciones</th>
@@ -257,6 +449,9 @@ export default function HistorialPage() {
                                     {item.area || 'Secretaría de Gobierno'}
                                   </td>
                                   <td className="p-3 font-medium text-slate-100">{item.tipo_ayuda}</td>
+                                  <td className="p-3 text-right font-mono text-amber-300 whitespace-nowrap">
+                                    {Number(item.monto) > 0 ? formatearPesos(Number(item.monto)) : '-'}
+                                  </td>
                                   <td className="p-3">{item.descripcion || 'Sin detalle'}</td>
                                   <td className="p-3 text-slate-400">{item.operador}</td>
                                   <td className="p-3 text-center">
